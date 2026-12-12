@@ -207,10 +207,15 @@ bool WaylandGrabber::startScreenCast()
 		source = QSize(16, 9);
 	m_captureSize = QSize(kCaptureWidth, qMax(2, qRound(kCaptureWidth * source.height() / (2.0 * source.width())) * 2));
 
+	// Cap framerate directly on pipewiresrc so the compositor throttles capture
+	// at the source (instead of exporting e.g. 4K@144Hz only to drop frames
+	// downstream). keepalive-time and videorate are omitted because grabScreens()
+	// already reuses the last frame when the screen is static.
+	// use-bufferpool=false avoids stalling KWin's DMA-BUF buffer pool on AMD GPUs.
 	// bilinear2 (multi-tap) averages all source pixels when shrinking, avoiding aliasing flicker.
 	const QString description = QStringLiteral(
-		"pipewiresrc fd=%1 path=%2 keepalive-time=100 min-buffers=2 ! "
-		"videorate drop-only=true ! video/x-raw,framerate=%3/1 ! "
+		"pipewiresrc fd=%1 path=%2 min-buffers=4 use-bufferpool=false ! "
+		"video/x-raw,max-framerate=[1/1,%3/1] ! "
 		"videoscale method=bilinear2 ! video/x-raw,width=%4,height=%5,pixel-aspect-ratio=1/1 ! "
 		"videoconvert ! video/x-raw,format=BGRx ! "
 		"appsink name=sink emit-signals=true sync=false max-buffers=2 drop=true")
