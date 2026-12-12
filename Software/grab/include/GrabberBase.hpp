@@ -57,6 +57,8 @@ struct GrabbedScreen {
 	const unsigned char * imgData = nullptr;
 
 	size_t imgDataSize = 0;
+	int imageWidth = 0;
+	int imageHeight = 0;
 	BufferFormat imgFormat = BufferFormatUnknown;
 	ScreenInfo screenInfo;
 	void * associatedData = nullptr;

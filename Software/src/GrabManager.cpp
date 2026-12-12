@@ -36,6 +36,7 @@
 #include "WinAPIGrabber.hpp"
 #include "DDuplGrabber.hpp"
 #include "X11Grabber.hpp"
+#include "WaylandGrabber.hpp"
 #include "MacOSCGGrabber.hpp"
 #include "MacOSAVGrabber.h"
 #include "D3D10Grabber.hpp"
@@ -667,6 +668,9 @@ void GrabManager::initGrabbers()
 
 #ifdef X11_GRAB_SUPPORT
 	m_grabbers[Grab::GrabberTypeX11] = initGrabber(new X11Grabber(NULL, m_grabberContext));
+#endif
+#ifdef WAYLAND_GRAB_SUPPORT
+	m_grabbers[Grab::GrabberTypeWayland] = initGrabber(new WaylandGrabber(NULL, m_grabberContext));
 #endif
 
 #ifdef MAC_OS_CG_GRAB_SUPPORT

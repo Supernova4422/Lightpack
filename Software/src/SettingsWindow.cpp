@@ -349,6 +349,9 @@ void SettingsWindow::connectSignalsSlots()
 #ifdef X11_GRAB_SUPPORT
 	connect(ui->radioButton_GrabX11, &QRadioButton::toggled, this, &SettingsWindow::onGrabberChanged);
 #endif
+#ifdef WAYLAND_GRAB_SUPPORT
+	connect(ui->radioButton_GrabWayland, &QRadioButton::toggled, this, &SettingsWindow::onGrabberChanged);
+#endif
 #ifdef MAC_OS_AV_GRAB_SUPPORT
 	connect(ui->radioButton_GrabMacAVFoundation, &QRadioButton::toggled, this, &SettingsWindow::onGrabberChanged);
 #endif
@@ -901,7 +904,14 @@ void SettingsWindow::initGrabbersRadioButtonsVisibility()
 #ifndef X11_GRAB_SUPPORT
 	ui->radioButton_GrabX11->setVisible(false);
 #else
-	ui->radioButton_GrabX11->setChecked(true);
+	if (QGuiApplication::platformName() != QStringLiteral("wayland"))
+		ui->radioButton_GrabX11->setChecked(true);
+#endif
+#ifndef WAYLAND_GRAB_SUPPORT
+	ui->radioButton_GrabWayland->setVisible(false);
+#else
+	if (QGuiApplication::platformName() == QStringLiteral("wayland"))
+		ui->radioButton_GrabWayland->setChecked(true);
 #endif
 #ifndef MAC_OS_AV_GRAB_SUPPORT
 	ui->radioButton_GrabMacAVFoundation->setVisible(false);
@@ -2054,6 +2064,11 @@ void SettingsWindow::updateUiFromSettings()
 		ui->radioButton_GrabX11->setChecked(true);
 		break;
 #endif
+#ifdef WAYLAND_GRAB_SUPPORT
+	case Grab::GrabberTypeWayland:
+		ui->radioButton_GrabWayland->setChecked(true);
+		break;
+#endif
 #ifdef MAC_OS_AV_GRAB_SUPPORT
 	case Grab::GrabberTypeMacAVFoundation:
 		ui->radioButton_GrabMacAVFoundation->setChecked(true);
@@ -2086,6 +2101,11 @@ Grab::GrabberType SettingsWindow::getSelectedGrabberType()
 #ifdef X11_GRAB_SUPPORT
 	if (ui->radioButton_GrabX11->isChecked()) {
 		return Grab::GrabberTypeX11;
+	}
+#endif
+#ifdef WAYLAND_GRAB_SUPPORT
+	if (ui->radioButton_GrabWayland->isChecked()) {
+		return Grab::GrabberTypeWayland;
 	}
 #endif
 #ifdef WINAPI_GRAB_SUPPORT

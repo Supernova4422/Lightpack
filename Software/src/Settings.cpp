@@ -296,6 +296,7 @@ static const QString QtEachWidget = QStringLiteral("QtEachWidget");
 static const QString WinAPI = QStringLiteral("WinAPI");
 static const QString WinAPIEachWidget = QStringLiteral("WinAPIEachWidget");
 static const QString X11 = QStringLiteral("X11");
+static const QString Wayland = QStringLiteral("Wayland");
 static const QString D3D9 = QStringLiteral("D3D9");
 static const QString MacCoreGraphics = QStringLiteral("MacCoreGraphics");
 static const QString MacAVFoundation = QStringLiteral("MacAVFoundation");
@@ -629,6 +630,11 @@ void Settings::loadOrCreateProfile(const QString & profileName)
 void Settings::renameCurrentProfile(const QString & profileName)
 {
 	DEBUG_LOW_LEVEL << Q_FUNC_INFO << "from" << getCurrentProfileName() << "to" << profileName;
+	if (profileName.isEmpty() || profileName == QStringLiteral(".") || profileName == QStringLiteral(".."))
+	{
+		qWarning() << Q_FUNC_INFO << "invalid profile name:" << profileName;
+		return;
+	}
 
 	if (!isValidProfileName(profileName))
 	{
@@ -644,15 +650,37 @@ void Settings::renameCurrentProfile(const QString & profileName)
 		return;
 	}
 
-	// Copy current settings to new one
+	const QString currentProfilePath = m_currentProfile->fileName();
 	QString profilesDir = QFileInfo( m_currentProfile->fileName() ).absoluteDir().absolutePath();
 	QString profileNewPath = QStringLiteral("%1/%2.ini").arg(profilesDir, profileName);
 
-	if (m_currentProfile->fileName() != profileNewPath)
+	if (currentProfilePath != profileNewPath)
 	{
-		QFile::rename(m_currentProfile->fileName(), profileNewPath);
+		if (QFileInfo::exists(profileNewPath))
+		{
+			qWarning() << Q_FUNC_INFO << "profile already exists:" << profileNewPath;
+			return;
+		}
+
+		m_currentProfile->sync();
+		if (m_currentProfile->status() != QSettings::NoError)
+		{
+			qWarning() << Q_FUNC_INFO << "failed to write profile:" << currentProfilePath << m_currentProfile->status();
+			return;
+		}
 
 		delete m_currentProfile;
+		m_currentProfile = NULL;
+
+		if (!QFile::rename(currentProfilePath, profileNewPath))
+		{
+			qWarning() << Q_FUNC_INFO << "failed to rename profile:" << currentProfilePath << "to" << profileNewPath;
+			m_currentProfile = new QSettings(currentProfilePath, QSettings::IniFormat);
+			#if (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))
+			m_currentProfile->setIniCodec("UTF-8");
+			#endif
+			return;
+		}
 
 		// Update m_currentProfile point to new QSettings with configName
 		m_currentProfile = new QSettings(QStringLiteral("%1%2.ini").arg(getProfilesPath(), profileName), QSettings::IniFormat);
@@ -666,7 +694,12 @@ void Settings::renameCurrentProfile(const QString & profileName)
 	}
 
 	m_currentProfile->sync();
-	emit m_this->currentProfileNameChanged(profileName);
+	const bool profileWriteSucceeded = m_currentProfile->status() == QSettings::NoError;
+	if (!profileWriteSucceeded)
+		qWarning() << Q_FUNC_INFO << "failed to write profile:" << m_currentProfile->fileName() << m_currentProfile->status();
+	locker.unlock();
+	if (profileWriteSucceeded)
+		emit m_this->currentProfileNameChanged(profileName);
 }
 
 void Settings::removeCurrentProfile()
@@ -1696,6 +1729,10 @@ Grab::GrabberType Settings::getGrabberType()
 	if (strGrabber == Profile::Value::GrabberType::X11)
 		return Grab::GrabberTypeX11;
 #endif
+#ifdef WAYLAND_GRAB_SUPPORT
+	if (strGrabber == Profile::Value::GrabberType::Wayland)
+		return Grab::GrabberTypeWayland;
+#endif
 
 #ifdef MAC_OS_CG_GRAB_SUPPORT
 	if (strGrabber == Profile::Value::GrabberType::MacCoreGraphics)
@@ -1752,6 +1789,11 @@ void Settings::setGrabberType(Grab::GrabberType grabberType)
 #ifdef X11_GRAB_SUPPORT
 	case Grab::GrabberTypeX11:
 		strGrabber = Profile::Value::GrabberType::X11;
+		break;
+#endif
+#ifdef WAYLAND_GRAB_SUPPORT
+	case Grab::GrabberTypeWayland:
+		strGrabber = Profile::Value::GrabberType::Wayland;
 		break;
 #endif
 

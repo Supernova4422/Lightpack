@@ -19,6 +19,7 @@
  */
 
 #include "SoundVisualizerTest.hpp"
+#include "TestListHelpers.hpp"
 
 #include <QtTest>
 #include <QMutex>
@@ -159,7 +160,7 @@ void SoundVisualizerTest::testTwinPeaksOddLedCountUpdatesMiddlePixel()
 
 	// Seed stale green color on middle LED (index 6) as if left over from another visualizer
 	const QRgb staleGreen = qRgb(0, 255, 0);
-	QList<QRgb> colors(kNumLeds, 0);
+	QList<QRgb> colors = makeFilledList<QRgb>(kNumLeds, 0);
 	colors[6] = staleGreen;
 
 	std::vector<float> loudFft(kFftSize, 0.0f);
@@ -205,7 +206,7 @@ void SoundVisualizerTest::testTwinPeaksSingleLed()
 	QVERIFY(visualizer != nullptr);
 	visualizer->clear(kNumLeds);
 
-	QList<QRgb> colors(kNumLeds, 0);
+	QList<QRgb> colors = makeFilledList<QRgb>(kNumLeds, 0);
 	std::vector<float> loudFft(kFftSize, 0.0f);
 	loudFft[kPeakBin] = 1.0f;
 
@@ -227,7 +228,7 @@ void SoundVisualizerTest::testTwinPeaksEvenLedCountPreservesSymmetry()
 	QVERIFY(visualizer != nullptr);
 	visualizer->clear(kNumLeds);
 
-	QList<QRgb> colors(kNumLeds, 0);
+	QList<QRgb> colors = makeFilledList<QRgb>(kNumLeds, 0);
 	std::vector<float> loudFft(kFftSize, 0.0f);
 	loudFft[kPeakBin] = 1.0f;
 
@@ -256,7 +257,7 @@ void SoundVisualizerTest::testTwinPeaksDisabledMiddleLedStaysOff()
 	QVERIFY(visualizer != nullptr);
 	visualizer->clear(kNumLeds);
 
-	QList<QRgb> colors(kNumLeds, 0);
+	QList<QRgb> colors = makeFilledList<QRgb>(kNumLeds, 0);
 	colors[6] = qRgb(0, 255, 0);
 
 	std::vector<float> loudFft(kFftSize, 0.0f);
@@ -285,7 +286,7 @@ void SoundVisualizerTest::testTwinPeaksLiquidModeDoesNotFailOnHighHue()
 	visualizer->start();
 
 	const QRgb staleGreen = qRgb(0, 255, 0);
-	QList<QRgb> colors(kNumLeds, 0);
+	QList<QRgb> colors = makeFilledList<QRgb>(kNumLeds, 0);
 	colors[6] = staleGreen;
 
 	std::vector<float> loudFft(kFftSize, 0.0f);

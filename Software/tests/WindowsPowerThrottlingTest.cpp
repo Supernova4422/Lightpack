@@ -25,6 +25,7 @@
 #include <cstdint>
 
 #include <QList>
+#include <QLoggingCategory>
 #include <QtTest>
 
 namespace {
@@ -59,12 +60,17 @@ public:
 	ScopedMessageCapture()
 		: m_previousInstance(s_activeInstance)
 		, m_previousHandler(qInstallMessageHandler(&ScopedMessageCapture::handleMessage))
+		, m_debugWasEnabled(QLoggingCategory::defaultCategory()->isDebugEnabled())
 	{
 		s_activeInstance = this;
+		// Some distros (e.g. Fedora) ship a qtlogging.ini with "*.debug=false",
+		// which would drop the qDebug() output this capture is meant to observe.
+		QLoggingCategory::defaultCategory()->setEnabled(QtDebugMsg, true);
 	}
 
 	~ScopedMessageCapture()
 	{
+		QLoggingCategory::defaultCategory()->setEnabled(QtDebugMsg, m_debugWasEnabled);
 		qInstallMessageHandler(m_previousHandler);
 		s_activeInstance = m_previousInstance;
 	}
@@ -88,6 +94,7 @@ private:
 
 	ScopedMessageCapture* m_previousInstance = nullptr;
 	QtMessageHandler m_previousHandler = nullptr;
+	bool m_debugWasEnabled = false;
 	QList<CapturedMessage> m_messages;
 	static ScopedMessageCapture* s_activeInstance;
 };

@@ -163,6 +163,12 @@ QRect GrabWidget::deviceFrameGeometry() const
 	QSize physicalSize(qRound(logicalFrame.width() * dpr), qRound(logicalFrame.height() * dpr));
 
 	QRect adjustedRect(screenPhysicalOrigin + physicalOffset, physicalSize);
+	static bool loggedScale = false;
+	if (!loggedScale) {
+		qInfo() << Q_FUNC_INFO << "logical widget" << logicalFrame
+			<< "DPR" << dpr << "physical widget" << adjustedRect;
+		loggedScale = true;
+	}
 	DEBUG_HIGH_LEVEL << Q_FUNC_INFO << "adjusted: " << Debug::toString(adjustedRect);
 	return adjustedRect;
 #else

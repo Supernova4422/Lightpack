@@ -4,12 +4,14 @@
 #
 #-------------------------------------------------
 
-QT       += widgets
+QT       += widgets dbus
 
 DESTDIR = ../lib
 TARGET = grab
 TEMPLATE = lib
 CONFIG += staticlib c++17
+CONFIG += link_pkgconfig
+PKGCONFIG += gstreamer-1.0 gstreamer-app-1.0
 
 include(../build-config.prf)
 
@@ -38,6 +40,10 @@ unix:!macx {
     contains(DEFINES, X11_GRAB_SUPPORT) {
         GRABBERS_HEADERS += include/X11Grabber.hpp
         GRABBERS_SOURCES += X11Grabber.cpp
+    }
+    contains(DEFINES, WAYLAND_GRAB_SUPPORT) {
+        GRABBERS_HEADERS += include/WaylandGrabber.hpp
+        GRABBERS_SOURCES += WaylandGrabber.cpp
     }
 }
 

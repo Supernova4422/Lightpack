@@ -6,6 +6,7 @@ finish-args:
   # X11 + XShm access
   - --share=ipc
   - --socket=x11
+  - --socket=wayland
 
   - --share=network
   - --socket=pulseaudio
@@ -14,6 +15,7 @@ finish-args:
   # needed for tray
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.portal.Desktop
   - --own-name=org.kde.*
 build-options:
   strip: true

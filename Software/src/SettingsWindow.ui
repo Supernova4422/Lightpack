@@ -2731,6 +2731,13 @@ Internally emulates the effects of f.lux, redshift, Night Light, Night Shift...<
                 </widget>
                </item>
                <item>
+                <widget class="QRadioButton" name="radioButton_GrabWayland">
+                 <property name="text">
+                  <string>Wayland (Full screen)</string>
+                 </property>
+                </widget>
+               </item>
+               <item>
                 <widget class="QRadioButton" name="radioButton_GrabMacCoreGraphics">
                  <property name="text">
                   <string>Mac CG (Full screen)</string>
@@ -3285,6 +3292,7 @@ Internally emulates the effects of f.lux, redshift, Night Light, Night Shift...<
   <tabstop>lineEdit_ApiKey</tabstop>
   <tabstop>pushButton_GenerateNewApiKey</tabstop>
   <tabstop>radioButton_GrabX11</tabstop>
+  <tabstop>radioButton_GrabWayland</tabstop>
   <tabstop>radioButton_GrabMacCoreGraphics</tabstop>
   <tabstop>radioButton_GrabMacAVFoundation</tabstop>
   <tabstop>radioButton_GrabWinAPI</tabstop>

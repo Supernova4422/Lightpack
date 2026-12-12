@@ -21,6 +21,17 @@ os=ubuntu
 version=24.04
 [ ! -z $3 ] && version=$3
 
+container_runtime=${CONTAINER_RUNTIME:-}
+if [ -z "$container_runtime" ]; then
+	if command -v podman >/dev/null 2>&1; then
+		container_runtime=podman
+	elif command -v docker >/dev/null 2>&1; then
+		container_runtime=docker
+	else
+		echo "Error: neither podman nor docker was found"
+		exit 1
+	fi
+fi
 
 
 dockerfile=./$pkgmgr/Dockerfile
@@ -30,7 +41,7 @@ dockerfile=./$pkgmgr/Dockerfile
 echo $pkgmgr $os $version
 
 set -xe
-docker build \
+$container_runtime build \
 	--build-arg OS=$os \
 	--build-arg RELEASE=$version \
 	-f "$dockerfile" \
@@ -47,10 +58,27 @@ cd /Lightpack/Software/dist_linux
 EOF
 chmod +x "$indockerbuild"
 
-docker run \
+container_run_options=
+if [ "$pkgmgr" = flatpak ]; then
+	container_run_options="--privileged --security-opt=label=disable"
+fi
+
+container_user_options="--user=$(id -u):$(id -g)"
+if [ "$container_runtime" = podman ]; then
+	container_user_options="--userns=keep-id $container_user_options"
+fi
+
+container_environment_options=
+if [ "$pkgmgr" = flatpak ]; then
+	container_environment_options="-e HOME=/tmp/home -e XDG_CONFIG_HOME=/tmp/config -e XDG_DATA_HOME=/tmp/data -e XDG_CACHE_HOME=/tmp/cache"
+fi
+
+$container_runtime run \
+	$container_run_options \
+	$container_environment_options \
 	-v "$(pwd)/../..:/Lightpack" \
 	-v "$indockerbuild:/build.sh" \
 	-v "/etc/localtime:/etc/localtime:ro" \
-	--user="$(id -u):$(id -g)" \
+	$container_user_options \
 	--rm \
 	--name "prismatik_builder_$pkgmgr" "prismatik/$os:$version"

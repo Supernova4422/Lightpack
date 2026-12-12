@@ -19,6 +19,7 @@
  */
 
 #include "PulseAudioSoundManagerTest.hpp"
+#include "TestListHelpers.hpp"
 
 #include <QtTest>
 #include <QScopeGuard>
@@ -378,7 +379,7 @@ void PulseAudioSoundManagerTest::testVisualizerRespondsToLowAndMidFrequencies()
 
 	PulseAudioSoundManager manager;
 	manager.init_buffers();
-	QList<QRgb> colors(kNumLeds, 0);
+	QList<QRgb> colors = makeFilledList<QRgb>(kNumLeds, 0);
 
 	// Low frequency (bin 2 maps to LED index 1)
 	manager.m_pa_buf = makeSineWave(manager.m_buffer_samples, 2.0, 1.0f, manager.m_buffer_samples);

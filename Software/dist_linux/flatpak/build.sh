@@ -14,9 +14,11 @@ sed '
 [ ! -e "$flatpak_id.yml" ] && echo "manifest $flatpak_id.yml not found" && exit 1
 
 rm -rf "$destdir/flatdir" "$destdir/repo"
-# flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-flatpak install --user --assumeyes org.kde.Sdk//"$kde_version" org.kde.Platform//"$kde_version"
-flatpak-builder --delete-build-dirs --repo="$destdir/repo" "$destdir/flatdir" "$flatpak_id.yml"
+if ! flatpak info org.kde.Sdk//"$kde_version" >/dev/null 2>&1 || ! flatpak info org.kde.Platform//"$kde_version" >/dev/null 2>&1; then
+	flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+	flatpak install --user --assumeyes org.kde.Sdk//"$kde_version" org.kde.Platform//"$kde_version"
+fi
+flatpak-builder --disable-rofiles-fuse --delete-build-dirs --repo="$destdir/repo" "$destdir/flatdir" "$flatpak_id.yml"
 # flatpak build-export "$destdir/repo" "$destdir/flatdir"
 flatpak build-bundle "$destdir/repo" "prismatik_$VERSION.flatpak" "$flatpak_id"
 # flatpak run de.psieg.Prismatik

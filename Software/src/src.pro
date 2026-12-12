@@ -14,7 +14,7 @@ CONFIG(msvc) {
 }
 DESTDIR     = ../bin
 TEMPLATE    = app
-QT         += network widgets serialport
+QT         += network widgets serialport dbus
 CONFIG += c++17
 # QMake and GCC produce a lot of stuff
 OBJECTS_DIR = stuff
@@ -72,6 +72,7 @@ unix:!macx{
     }
     CONFIG    += link_pkgconfig
     PKGCONFIG += libusb-1.0
+    PKGCONFIG += gstreamer-1.0 gstreamer-app-1.0 glib-2.0
 }
 
 win32 {

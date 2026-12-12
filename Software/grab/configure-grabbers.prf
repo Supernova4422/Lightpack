@@ -2,6 +2,7 @@
 # Linux/UNIX platform
 unix:!macx {
     SUPPORTED_GRABBERS += X11_GRAB_SUPPORT
+    SUPPORTED_GRABBERS += WAYLAND_GRAB_SUPPORT
 }
 
 # Mac platform

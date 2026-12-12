@@ -135,15 +135,11 @@ void LightpackApplication::determineConfigDir(QString overrideDir)
 		if (!overrideDir.isEmpty())
 			appDirPath = overrideDir;
 
-		QDir dir(appDirPath);
-		if (dir.exists() == false)
+		QDir dir;
+		if (dir.mkpath(appDirPath) == false)
 		{
-			cout << "mkdir " << appDirPath.toStdString() << endl;
-			if (dir.mkdir(appDirPath) == false)
-			{
-				cerr << "Failed mkdir '" << appDirPath.toStdString() << "' for application generated stuff. Exit." << endl;
-				exit(LightpackApplication::AppDirectoryCreationFail_ErrorCode);
-			}
+			cerr << "Failed to create '" << appDirPath.toStdString() << "' for application generated stuff. Exit." << endl;
+			exit(LightpackApplication::AppDirectoryCreationFail_ErrorCode);
 		}
 	}
 
