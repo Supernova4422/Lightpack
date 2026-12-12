@@ -630,11 +630,6 @@ void Settings::loadOrCreateProfile(const QString & profileName)
 void Settings::renameCurrentProfile(const QString & profileName)
 {
 	DEBUG_LOW_LEVEL << Q_FUNC_INFO << "from" << getCurrentProfileName() << "to" << profileName;
-	if (profileName.isEmpty() || profileName == QStringLiteral(".") || profileName == QStringLiteral(".."))
-	{
-		qWarning() << Q_FUNC_INFO << "invalid profile name:" << profileName;
-		return;
-	}
 
 	if (!isValidProfileName(profileName))
 	{
@@ -651,8 +646,7 @@ void Settings::renameCurrentProfile(const QString & profileName)
 	}
 
 	const QString currentProfilePath = m_currentProfile->fileName();
-	QString profilesDir = QFileInfo( m_currentProfile->fileName() ).absoluteDir().absolutePath();
-	QString profileNewPath = QStringLiteral("%1/%2.ini").arg(profilesDir, profileName);
+	const QString profileNewPath = QStringLiteral("%1/%2.ini").arg(QFileInfo(currentProfilePath).absolutePath(), profileName);
 
 	if (currentProfilePath != profileNewPath)
 	{
@@ -670,23 +664,16 @@ void Settings::renameCurrentProfile(const QString & profileName)
 		}
 
 		delete m_currentProfile;
-		m_currentProfile = NULL;
-
-		if (!QFile::rename(currentProfilePath, profileNewPath))
-		{
+		const bool renamed = QFile::rename(currentProfilePath, profileNewPath);
+		if (!renamed)
 			qWarning() << Q_FUNC_INFO << "failed to rename profile:" << currentProfilePath << "to" << profileNewPath;
-			m_currentProfile = new QSettings(currentProfilePath, QSettings::IniFormat);
-			#if (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))
-			m_currentProfile->setIniCodec("UTF-8");
-			#endif
-			return;
-		}
 
-		// Update m_currentProfile point to new QSettings with configName
-		m_currentProfile = new QSettings(QStringLiteral("%1%2.ini").arg(getProfilesPath(), profileName), QSettings::IniFormat);
+		m_currentProfile = new QSettings(renamed ? profileNewPath : currentProfilePath, QSettings::IniFormat);
 		#if (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))
 		m_currentProfile->setIniCodec("UTF-8");
 		#endif
+		if (!renamed)
+			return;
 
 		DEBUG_LOW_LEVEL << "Settings file renamed:" << m_currentProfile->fileName();
 

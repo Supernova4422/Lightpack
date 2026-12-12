@@ -11,6 +11,8 @@ RUN apt update && apt dist-upgrade -y && apt install -y \
     hashdeep \
     libfftw3-dev \
     libgl-dev \
+    libgstreamer1.0-dev \
+    libgstreamer-plugins-base1.0-dev \
     libpulse-dev \
     libqt6serialport6-dev \
     libudev-dev \

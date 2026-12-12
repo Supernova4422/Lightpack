@@ -6,6 +6,8 @@ RUN pacman -Syu --noconfirm && pacman -S --noconfirm \
     fftw \
     gcc \
     git \
+    gst-plugins-base \
+    gstreamer \
     hicolor-icon-theme \
     libpulse \
     libusb \

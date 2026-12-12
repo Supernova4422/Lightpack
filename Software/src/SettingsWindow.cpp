@@ -904,13 +904,12 @@ void SettingsWindow::initGrabbersRadioButtonsVisibility()
 #ifndef X11_GRAB_SUPPORT
 	ui->radioButton_GrabX11->setVisible(false);
 #else
-	if (QGuiApplication::platformName() != QStringLiteral("wayland"))
-		ui->radioButton_GrabX11->setChecked(true);
+	ui->radioButton_GrabX11->setChecked(true);
 #endif
 #ifndef WAYLAND_GRAB_SUPPORT
 	ui->radioButton_GrabWayland->setVisible(false);
 #else
-	if (QGuiApplication::platformName() == QStringLiteral("wayland"))
+	if (QGuiApplication::platformName() == QStringLiteral("wayland")) // overrides the X11 default
 		ui->radioButton_GrabWayland->setChecked(true);
 #endif
 #ifndef MAC_OS_AV_GRAB_SUPPORT

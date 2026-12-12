@@ -4,21 +4,18 @@
 
 #ifdef WAYLAND_GRAB_SUPPORT
 
-#include <QMutex>
+#include <QDBusUnixFileDescriptor>
 #include <QImage>
-#include <QList>
-#include <QRect>
+#include <QMutex>
+#include <QSize>
 
 class QScreen;
 
 typedef struct _GstElement GstElement;
 typedef struct _GstSample GstSample;
 
-struct pw_context;
-struct pw_core;
-struct pw_stream;
-struct pw_thread_loop;
-
+// Captures the screen on Wayland via the xdg-desktop-portal ScreenCast API and
+// reads the resulting PipeWire stream with a GStreamer pipeline.
 class WaylandGrabber : public GrabberBase
 {
 	Q_OBJECT
@@ -36,27 +33,24 @@ protected:
 	QList<ScreenInfo> *screensWithWidgets(QList<ScreenInfo> *result, const QList<GrabWidget *> &grabWidgets) override;
 
 private:
-	// Frames are downscaled to this width (aspect ratio preserved) and
-	// rate-limited in the GStreamer pipeline to keep CPU/memory load low.
+	// LED colors are averages over large regions, so frames are downscaled to
+	// this width (aspect ratio preserved) and rate-limited inside GStreamer.
 	static constexpr int kCaptureWidth = 960;
 	static constexpr int kCaptureFps = 30;
 
 	static QRect widgetSpaceGeometry(const QScreen *screen);
 	bool startScreenCast();
 	void stopScreenCast();
-	static int onGStreamerFrame(GstElement *sink, WaylandGrabber *grabber);
-	void processGStreamerFrame(GstSample *sample);
+	void storeFrame(GstSample *sample);
 
+	QString m_sessionPath;
+	QDBusUnixFileDescriptor m_pipewireFd;
 	GstElement *m_pipeline = nullptr;
-	GstElement *m_sink = nullptr;
-	uint32_t m_nodeId = 0;
-	int m_frameWidth = 0;
-	int m_frameHeight = 0;
-	uint m_frameCount = 0;
+	QSize m_captureSize; // fixed while the pipeline exists
+
 	QMutex m_frameMutex;
-	QImage m_latestFrame;
-	QImage m_grabFrame;
-	bool m_frameReady = false;
+	QImage m_latestFrame; // written by the GStreamer thread, guarded by m_frameMutex
+	QImage m_grabFrame;   // keeps the pixels alive while GrabberBase reads them
 };
 
 #endif

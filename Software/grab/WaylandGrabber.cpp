@@ -5,79 +5,132 @@
 #include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusInterface>
-#include <QDBusMessage>
 #include <QDBusObjectPath>
-#include <QDBusUnixFileDescriptor>
+#include <QDebug>
 #include <QEventLoop>
 #include <QGuiApplication>
 #include <QScreen>
 #include <QTimer>
 #include <QUuid>
 
+#include <algorithm>
+#include <optional>
+
 #include <gst/app/gstappsink.h>
 #include <gst/gst.h>
 
-#include "src/debug.h"
-
 namespace {
-struct PortalResponse {
-	uint response = 2;
-	QVariantMap results;
-};
+const QString kPortalService = QStringLiteral("org.freedesktop.portal.Desktop");
+const QString kPortalPath = QStringLiteral("/org/freedesktop/portal/desktop");
+const QString kRequestInterface = QStringLiteral("org.freedesktop.portal.Request");
+constexpr int kPortalTimeoutMs = 120000; // allow time for the user to answer the share dialog
 
+// Receives the org.freedesktop.portal.Request::Response signal of one portal call.
 class PortalRequest : public QObject
 {
 	Q_OBJECT
 public:
-	PortalResponse response;
+	bool received = false;
+	uint code = 2; // 0 = success, 1 = cancelled by the user, 2 = other error
+	QVariantMap results;
 	QEventLoop loop;
 
 public slots:
-	void receive(uint code, const QVariantMap &results)
+	void receive(uint responseCode, const QVariantMap &responseResults)
 	{
-		response.response = code;
-		response.results = results;
+		received = true;
+		code = responseCode;
+		results = responseResults;
 		loop.quit();
 	}
 };
 
-PortalResponse callPortal(QDBusInterface &portal, const QString &method, const QList<QVariant> &arguments)
+// Calls a portal method (whose last argument is an options dict) and waits for
+// its asynchronous Response. Returns the response results on success.
+std::optional<QVariantMap> callPortal(QDBusInterface &portal, const QString &method,
+	QVariantList args, QVariantMap options = {})
 {
+	const QString token = QUuid::createUuid().toString(QUuid::Id128);
+	options.insert(QStringLiteral("handle_token"), token);
+	args << options;
+
+	// Subscribe to the Response before calling so it cannot be missed.
+	QDBusConnection bus = QDBusConnection::sessionBus();
+	const QString sender = bus.baseService().mid(1).replace(QLatin1Char('.'), QLatin1Char('_'));
+	const QString requestPath = QStringLiteral("%1/request/%2/%3").arg(kPortalPath, sender, token);
 	PortalRequest request;
-	QString token;
-	for (const QVariant &argument : arguments) {
-		const QVariantMap options = argument.toMap();
-		if (options.contains(QStringLiteral("handle_token")))
-			token = options.value(QStringLiteral("handle_token")).toString();
-	}
-	const QString sender = QDBusConnection::sessionBus().baseService().mid(1).replace('.', '_');
-	const QString expectedPath = token.isEmpty() ? QString() : QStringLiteral("/org/freedesktop/portal/desktop/request/%1/%2").arg(sender, token);
-	const bool connected = !expectedPath.isEmpty() && QDBusConnection::sessionBus().connect(
-		QStringLiteral("org.freedesktop.portal.Desktop"), expectedPath,
-		QStringLiteral("org.freedesktop.portal.Request"), QStringLiteral("Response"),
-		&request, SLOT(receive(uint,QVariantMap)));
-	const QDBusMessage reply = portal.callWithArgumentList(QDBus::Block, method, arguments);
-	if (reply.type() == QDBusMessage::ErrorMessage || reply.arguments().isEmpty()) {
-		qWarning() << "Wayland portal request failed:" << reply.errorName() << reply.errorMessage();
-		return request.response;
+	const char *slot = SLOT(receive(uint,QVariantMap));
+	if (!bus.connect(kPortalService, requestPath, kRequestInterface, QStringLiteral("Response"), &request, slot)) {
+		qWarning() << "Wayland portal: cannot subscribe to" << requestPath;
+		return std::nullopt;
 	}
 
-	if (!connected) {
-		qWarning() << "Wayland portal response connection failed:" << expectedPath;
-		return request.response;
-	}
-
-	if (request.response.response == 2) {
-		QTimer::singleShot(30000, &request.loop, &QEventLoop::quit);
+	const QDBusMessage reply = portal.callWithArgumentList(QDBus::Block, method, args);
+	if (reply.type() == QDBusMessage::ErrorMessage) {
+		qWarning() << "Wayland portal:" << method << "failed:" << reply.errorMessage();
+	} else if (!request.received) {
+		QTimer::singleShot(kPortalTimeoutMs, &request.loop, &QEventLoop::quit);
 		request.loop.exec();
 	}
-	QDBusConnection::sessionBus().disconnect(
-		QStringLiteral("org.freedesktop.portal.Desktop"), expectedPath,
-		QStringLiteral("org.freedesktop.portal.Request"), QStringLiteral("Response"),
-		&request, SLOT(receive(uint,QVariantMap)));
-	return request.response;
+	bus.disconnect(kPortalService, requestPath, kRequestInterface, QStringLiteral("Response"), &request, slot);
+
+	if (reply.type() == QDBusMessage::ErrorMessage)
+		return std::nullopt;
+	if (request.code != 0) {
+		qWarning() << "Wayland portal:" << method << (request.received ? "response code" : "timed out") << request.code;
+		return std::nullopt;
+	}
+	return request.results;
 }
+
+struct PortalStream {
+	uint nodeId = 0;
+	QSize size; // optional, physical pixels
+};
+
+// Parses the first entry of the Start response's "streams" (signature a(ua{sv})).
+PortalStream firstStream(const QVariantMap &results)
+{
+	PortalStream stream;
+	const QDBusArgument streams = results.value(QStringLiteral("streams")).value<QDBusArgument>();
+	streams.beginArray();
+	if (!streams.atEnd()) {
+		QVariantMap properties;
+		streams.beginStructure();
+		streams >> stream.nodeId >> properties;
+		streams.endStructure();
+		const QVariant size = properties.value(QStringLiteral("size")); // (ii)
+		if (size.canConvert<QDBusArgument>()) {
+			const QDBusArgument sizeArg = size.value<QDBusArgument>();
+			int width = 0, height = 0;
+			sizeArg.beginStructure();
+			sizeArg >> width >> height;
+			sizeArg.endStructure();
+			stream.size = QSize(width, height);
+		}
+	}
+	streams.endArray();
+	return stream;
 }
+
+void logBusMessages(GstElement *pipeline)
+{
+	GstBus *bus = gst_element_get_bus(pipeline);
+	while (GstMessage *message = gst_bus_pop_filtered(bus, GstMessageType(GST_MESSAGE_ERROR | GST_MESSAGE_WARNING))) {
+		GError *error = nullptr;
+		gchar *debug = nullptr;
+		if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR)
+			gst_message_parse_error(message, &error, &debug);
+		else
+			gst_message_parse_warning(message, &error, &debug);
+		qWarning() << "GStreamer" << GST_MESSAGE_TYPE_NAME(message) << (error ? error->message : "") << debug;
+		g_clear_error(&error);
+		g_free(debug);
+		gst_message_unref(message);
+	}
+	gst_object_unref(bus);
+}
+} // namespace
 
 WaylandGrabber::WaylandGrabber(QObject *parent, GrabberContext *context)
 	: GrabberBase(parent, context)
@@ -94,6 +147,13 @@ void WaylandGrabber::startGrabbing()
 {
 	if (!m_pipeline && !startScreenCast()) {
 		qWarning() << Q_FUNC_INFO << "failed to start Wayland ScreenCast";
+		stopScreenCast();
+		return;
+	}
+	if (gst_element_set_state(m_pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+		qWarning() << Q_FUNC_INFO << "failed to start GStreamer pipeline";
+		logBusMessages(m_pipeline);
+		stopScreenCast();
 		return;
 	}
 	GrabberBase::startGrabbing();
@@ -102,204 +162,125 @@ void WaylandGrabber::startGrabbing()
 void WaylandGrabber::stopGrabbing()
 {
 	GrabberBase::stopGrabbing();
+	// Pausing deactivates the PipeWire stream but keeps the portal session, so
+	// resuming does not ask the user for permission again.
+	if (m_pipeline)
+		gst_element_set_state(m_pipeline, GST_STATE_PAUSED);
 }
 
 bool WaylandGrabber::startScreenCast()
 {
-	QDBusInterface portal(QStringLiteral("org.freedesktop.portal.Desktop"),
-		QStringLiteral("/org/freedesktop/portal/desktop"),
-		QStringLiteral("org.freedesktop.portal.ScreenCast"), QDBusConnection::sessionBus());
+	QDBusInterface portal(kPortalService, kPortalPath, QStringLiteral("org.freedesktop.portal.ScreenCast"));
 
-	QVariantMap createOptions;
-	const QString createToken = QUuid::createUuid().toString(QUuid::Id128);
-	createOptions.insert(QStringLiteral("session_handle_token"), createToken);
-	createOptions.insert(QStringLiteral("handle_token"), QUuid::createUuid().toString(QUuid::Id128));
-	PortalResponse created = callPortal(portal, QStringLiteral("CreateSession"),
-		QList<QVariant>() << QVariant::fromValue(createOptions));
-	if (created.response != 0)
+	const auto created = callPortal(portal, QStringLiteral("CreateSession"), {},
+		{{QStringLiteral("session_handle_token"), QUuid::createUuid().toString(QUuid::Id128)}});
+	if (!created)
+		return false;
+	m_sessionPath = created->value(QStringLiteral("session_handle")).toString();
+	const QVariant session = QVariant::fromValue(QDBusObjectPath(m_sessionPath));
+
+	// types 1 = monitor, cursor_mode 1 = hidden
+	if (!callPortal(portal, QStringLiteral("SelectSources"), {session},
+			{{QStringLiteral("types"), 1u}, {QStringLiteral("multiple"), false}, {QStringLiteral("cursor_mode"), 1u}}))
+		return false;
+	const auto started = callPortal(portal, QStringLiteral("Start"), {session, QString()});
+	if (!started)
+		return false;
+	const PortalStream stream = firstStream(*started);
+	if (stream.nodeId == 0)
 		return false;
 
-	const QVariant sessionValue = created.results.value(QStringLiteral("session_handle"));
-	QString session;
-	if (sessionValue.canConvert<QDBusObjectPath>())
-		session = sessionValue.value<QDBusObjectPath>().path();
-	if (session.isEmpty())
-		session = sessionValue.toString();
-	QVariantMap selectOptions;
-	selectOptions.insert(QStringLiteral("handle_token"), QUuid::createUuid().toString(QUuid::Id128));
-	selectOptions.insert(QStringLiteral("types"), uint(1));
-	selectOptions.insert(QStringLiteral("multiple"), false);
-	selectOptions.insert(QStringLiteral("cursor_mode"), uint(1));
-	PortalResponse selected = callPortal(portal, QStringLiteral("SelectSources"),
-		QList<QVariant>() << QVariant::fromValue(QDBusObjectPath(session)) << QVariant::fromValue(selectOptions));
-	if (selected.response != 0)
+	const QDBusMessage remote = portal.call(QStringLiteral("OpenPipeWireRemote"), session, QVariantMap());
+	m_pipewireFd = remote.arguments().value(0).value<QDBusUnixFileDescriptor>();
+	if (!m_pipewireFd.isValid()) {
+		qWarning() << Q_FUNC_INFO << "OpenPipeWireRemote failed:" << remote.errorMessage();
 		return false;
-
-	QVariantMap startOptions;
-	startOptions.insert(QStringLiteral("handle_token"), QUuid::createUuid().toString(QUuid::Id128));
-	PortalResponse started = callPortal(portal, QStringLiteral("Start"),
-		QList<QVariant>() << QVariant::fromValue(QDBusObjectPath(session)) << QVariant(QString()) << QVariant::fromValue(startOptions));
-	if (started.response != 0)
-		return false;
-
-	const QVariant streamsValue = started.results.value(QStringLiteral("streams"));
-	const QDBusArgument &streams = streamsValue.value<QDBusArgument>();
-	QSize streamSize;
-	streams.beginArray();
-	if (!streams.atEnd()) {
-		streams.beginStructure();
-		streams >> m_nodeId;
-		QVariantMap properties;
-		streams >> properties;
-		streams.endStructure();
-		// Optional stream property "size" (ii): source size in physical pixels.
-		const QVariant sizeValue = properties.value(QStringLiteral("size"));
-		if (sizeValue.canConvert<QDBusArgument>()) {
-			const QDBusArgument sizeArg = sizeValue.value<QDBusArgument>();
-			int width = 0;
-			int height = 0;
-			sizeArg.beginStructure();
-			sizeArg >> width >> height;
-			sizeArg.endStructure();
-			streamSize = QSize(width, height);
-		}
 	}
-	streams.endArray();
-	if (m_nodeId == 0)
-		return false;
 
-	QDBusMessage remoteReply = portal.call(QStringLiteral("OpenPipeWireRemote"),
-		QDBusObjectPath(session), QVariantMap());
-	if (remoteReply.type() == QDBusMessage::ErrorMessage || remoteReply.arguments().isEmpty())
-		return false;
-	const QDBusUnixFileDescriptor remote = remoteReply.arguments().first().value<QDBusUnixFileDescriptor>();
-	if (!remote.isValid())
-		return false;
+	// Pin both capture dimensions: deriving the height from a width-only
+	// constraint fails against PipeWire's size range (yields 960x1 frames).
+	QSize source = stream.size;
+	if (source.isEmpty())
+		if (const QScreen *screen = QGuiApplication::primaryScreen())
+			source = screen->size() * screen->devicePixelRatio();
+	if (source.isEmpty())
+		source = QSize(16, 9);
+	m_captureSize = QSize(kCaptureWidth, qMax(2, qRound(kCaptureWidth * source.height() / (2.0 * source.width())) * 2));
 
-	QScreen *screen = QGuiApplication::primaryScreen();
-	if (!screen)
-		return false;
-	// Source size: prefer what the portal reports, else the screen's physical size.
-	QSize sourceSize = streamSize;
-	if (!sourceSize.isValid() || sourceSize.isEmpty()) {
-		const qreal dpr = screen->devicePixelRatio();
-		sourceSize = QSize(qRound(screen->geometry().width() * dpr), qRound(screen->geometry().height() * dpr));
-	}
-	if (sourceSize.isEmpty())
-		sourceSize = QSize(16, 9);
-
-	// Target size: fixed width, height from the source aspect ratio (even, >= 2).
-	// Both dimensions are pinned explicitly: PipeWire offers a size *range*, and
-	// letting videoscale fixate the height from a width-only constraint fails
-	// ("integer overflow", yielding 960x1 frames).
-	m_frameWidth = kCaptureWidth;
-	m_frameHeight = qMax(2, qRound(static_cast<double>(kCaptureWidth) * sourceSize.height() / sourceSize.width() / 2.0) * 2);
-	qInfo() << Q_FUNC_INFO << "source size" << sourceSize << (streamSize.isValid() ? "(portal)" : "(screen)")
-		<< "capture size" << m_frameWidth << "x" << m_frameHeight << "@" << kCaptureFps << "fps";
-
-	// LED colors are averages over large screen regions, so full-resolution
-	// frames (e.g. 4K) are wasted work: downscale and limit the framerate in
-	// GStreamer before frames reach Prismatik. GrabberBase derives the capture
-	// scale from the delivered frame width. bilinear2 (multi-tap)
-	// averages every source pixel when shrinking, avoiding aliasing flicker.
-	GError *error = nullptr;
-	const QString pipelineDescription = QStringLiteral(
+	// bilinear2 (multi-tap) averages all source pixels when shrinking, avoiding aliasing flicker.
+	const QString description = QStringLiteral(
 		"pipewiresrc fd=%1 path=%2 keepalive-time=100 min-buffers=2 ! "
 		"videorate drop-only=true ! video/x-raw,framerate=%3/1 ! "
 		"videoscale method=bilinear2 ! video/x-raw,width=%4,height=%5,pixel-aspect-ratio=1/1 ! "
 		"videoconvert ! video/x-raw,format=BGRx ! "
-		"appsink name=prismatik_sink emit-signals=true sync=false max-buffers=2 drop=true")
-		.arg(remote.fileDescriptor()).arg(m_nodeId).arg(kCaptureFps).arg(m_frameWidth).arg(m_frameHeight);
-	m_pipeline = gst_parse_launch(pipelineDescription.toUtf8().constData(), &error);
-	if (!m_pipeline) {
-		qWarning() << Q_FUNC_INFO << "failed to create GStreamer pipeline:" << (error ? error->message : "unknown error");
-		if (error)
-			g_error_free(error);
+		"appsink name=sink emit-signals=true sync=false max-buffers=2 drop=true")
+		.arg(m_pipewireFd.fileDescriptor()).arg(stream.nodeId).arg(kCaptureFps)
+		.arg(m_captureSize.width()).arg(m_captureSize.height());
+	GError *error = nullptr;
+	m_pipeline = gst_parse_launch(qPrintable(description), &error);
+	if (error)
+		qWarning() << Q_FUNC_INFO << "GStreamer pipeline:" << error->message;
+	g_clear_error(&error);
+	if (!m_pipeline)
 		return false;
-	}
 
-	m_sink = gst_bin_get_by_name(GST_BIN(m_pipeline), "prismatik_sink");
-	if (!m_sink) {
-		qWarning() << Q_FUNC_INFO << "pipeline has no appsink";
-		gst_object_unref(m_pipeline);
-		m_pipeline = nullptr;
-		return false;
-	}
-	g_signal_connect(m_sink, "new-sample", G_CALLBACK(onGStreamerFrame), this);
-	const GstStateChangeReturn state = gst_element_set_state(m_pipeline, GST_STATE_PLAYING);
-	GstState currentState = GST_STATE_NULL;
-	const GstStateChangeReturn waitState = gst_element_get_state(m_pipeline, &currentState, nullptr, 5 * GST_SECOND);
-	qInfo() << Q_FUNC_INFO << "started GStreamer pipeline for PipeWire node" << m_nodeId
-		<< "state change" << state << "current state" << currentState << "wait result" << waitState;
-	return state != GST_STATE_CHANGE_FAILURE;
+	GstElement *sink = gst_bin_get_by_name(GST_BIN(m_pipeline), "sink");
+	// Runs on a GStreamer streaming thread.
+	const auto onNewSample = +[](GstElement *appsink, WaylandGrabber *self) -> GstFlowReturn {
+		if (GstSample *sample = gst_app_sink_pull_sample(GST_APP_SINK(appsink))) {
+			self->storeFrame(sample);
+			gst_sample_unref(sample);
+		}
+		return GST_FLOW_OK;
+	};
+	g_signal_connect(sink, "new-sample", G_CALLBACK(onNewSample), this);
+	gst_object_unref(sink);
+
+	qInfo() << Q_FUNC_INFO << "PipeWire node" << stream.nodeId << "source" << source
+		<< "capture" << m_captureSize << "@" << kCaptureFps << "fps";
+	return true;
 }
 
 void WaylandGrabber::stopScreenCast()
 {
-	if (m_pipeline)
+	if (m_pipeline) {
 		gst_element_set_state(m_pipeline, GST_STATE_NULL);
-	if (m_sink)
-		gst_object_unref(m_sink);
-	if (m_pipeline)
-		gst_object_unref(m_pipeline);
-	m_sink = nullptr;
-	m_pipeline = nullptr;
+		gst_clear_object(&m_pipeline);
+	}
+	m_pipewireFd = QDBusUnixFileDescriptor();
+	if (!m_sessionPath.isEmpty()) {
+		QDBusConnection::sessionBus().call(QDBusMessage::createMethodCall(kPortalService, m_sessionPath,
+			QStringLiteral("org.freedesktop.portal.Session"), QStringLiteral("Close")), QDBus::NoBlock);
+		m_sessionPath.clear();
+	}
+	QMutexLocker locker(&m_frameMutex);
+	m_latestFrame = QImage();
 }
 
-int WaylandGrabber::onGStreamerFrame(GstElement *sink, WaylandGrabber *grabber)
-{
-	GstSample *sample = gst_app_sink_pull_sample(GST_APP_SINK(sink));
-	if (!sample)
-		return 0;
-	grabber->processGStreamerFrame(sample);
-	gst_sample_unref(sample);
-	return 0;
-}
-
-void WaylandGrabber::processGStreamerFrame(GstSample *sample)
+void WaylandGrabber::storeFrame(GstSample *sample)
 {
 	GstBuffer *buffer = gst_sample_get_buffer(sample);
 	GstMapInfo map;
 	if (!buffer || !gst_buffer_map(buffer, &map, GST_MAP_READ))
 		return;
-	int frameWidth = m_frameWidth;
-	int frameHeight = m_frameHeight;
-	GstCaps *caps = gst_sample_get_caps(sample);
-	if (caps && gst_caps_get_size(caps) > 0) {
-		const GstStructure *structure = gst_caps_get_structure(caps, 0);
-		gst_structure_get_int(structure, "width", &frameWidth);
-		gst_structure_get_int(structure, "height", &frameHeight);
-	}
-	const gsize requiredSize = static_cast<gsize>(frameWidth) * frameHeight * 4;
-	if (map.size < requiredSize) {
-		qWarning() << Q_FUNC_INFO << "short GStreamer frame:" << map.size << "expected" << requiredSize;
-		gst_buffer_unmap(buffer, &map);
-		return;
-	}
-	if (m_frameCount++ == 0)
-		qInfo() << Q_FUNC_INFO << "received first frame" << frameWidth << "x" << frameHeight;
-	QImage frame(map.data, frameWidth, frameHeight, frameWidth * 4, QImage::Format_ARGB32);
-	{
+	const int stride = m_captureSize.width() * 4; // BGRx
+	if (map.size >= gsize(stride) * m_captureSize.height()) {
+		// Deep copy: the buffer is recycled once unmapped.
+		QImage frame = QImage(map.data, m_captureSize.width(), m_captureSize.height(), stride, QImage::Format_RGB32).copy();
 		QMutexLocker locker(&m_frameMutex);
-		m_frameWidth = frameWidth;
-		m_frameHeight = frameHeight;
-		m_latestFrame = frame.copy();
-		m_frameReady = true;
+		m_latestFrame = std::move(frame);
 	}
 	gst_buffer_unmap(buffer, &map);
 }
 
-// Returns the screen rect in the same coordinate space that
-// GrabWidget::deviceFrameGeometry() reports widget rects in, so GrabberBase can
-// clip and scale widgets consistently. With Qt 6 (non-macOS) widget rects keep
-// the screen's logical origin but use physical (DPR-scaled) offsets and sizes;
-// with Qt 5 they are plain logical coordinates.
+// Returns the screen rect in the coordinate space of GrabWidget::deviceFrameGeometry():
+// with Qt 6 (non-macOS) that keeps the logical origin but uses physical (DPR-scaled)
+// sizes; with Qt 5 it is plain logical coordinates.
 QRect WaylandGrabber::widgetSpaceGeometry(const QScreen *screen)
 {
 	const QRect logical = screen->geometry();
 #if (QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)) && !defined(Q_OS_MACOS)
-	const qreal dpr = screen->devicePixelRatio();
-	return QRect(logical.topLeft(), QSize(qRound(logical.width() * dpr), qRound(logical.height() * dpr)));
+	return QRect(logical.topLeft(), logical.size() * screen->devicePixelRatio());
 #else
 	return logical;
 #endif
@@ -312,16 +293,14 @@ QList<ScreenInfo> *WaylandGrabber::screensWithWidgets(QList<ScreenInfo> *result,
 	if (!screen)
 		return result;
 	const QRect screenRect = widgetSpaceGeometry(screen);
-	if (std::any_of(grabWidgets.cbegin(), grabWidgets.cend(), [&screenRect](const GrabWidget *widget) {
-			return screenRect.intersects(widget->deviceFrameGeometry());
-		})) {
-			ScreenInfo info;
-			info.handle = screen;
-			info.rect = screenRect;
-			DEBUG_LOW_LEVEL << Q_FUNC_INFO << "logical screen" << screen->geometry()
-				<< "widget-space screen" << screenRect
-				<< "physical frame" << m_frameWidth << "x" << m_frameHeight;
-			result->append(info);
+	const bool hasWidgets = std::any_of(grabWidgets.cbegin(), grabWidgets.cend(), [&screenRect](const GrabWidget *widget) {
+		return screenRect.intersects(widget->deviceFrameGeometry());
+	});
+	if (hasWidgets) {
+		ScreenInfo info;
+		info.handle = screen;
+		info.rect = screenRect;
+		result->append(info);
 	}
 	return result;
 }
@@ -339,40 +318,20 @@ bool WaylandGrabber::reallocate(const QList<ScreenInfo> &screens)
 
 GrabResult WaylandGrabber::grabScreens()
 {
-	if (m_pipeline) {
-		GstBus *bus = gst_element_get_bus(m_pipeline);
-		GstMessage *message = nullptr;
-		while ((message = gst_bus_pop_filtered(bus, static_cast<GstMessageType>(GST_MESSAGE_ERROR | GST_MESSAGE_WARNING)))) {
-			GError *error = nullptr;
-			gchar *debug = nullptr;
-			if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR) {
-				gst_message_parse_error(message, &error, &debug);
-				qWarning() << Q_FUNC_INFO << "GStreamer error:" << (error ? error->message : "unknown") << debug;
-			} else {
-				gst_message_parse_warning(message, &error, &debug);
-				qWarning() << Q_FUNC_INFO << "GStreamer warning:" << (error ? error->message : "unknown") << debug;
-			}
-			if (error)
-				g_error_free(error);
-			g_free(debug);
-			gst_message_unref(message);
-		}
-		gst_object_unref(bus);
+	if (m_pipeline)
+		logBusMessages(m_pipeline);
+	{
+		QMutexLocker locker(&m_frameMutex);
+		m_grabFrame = m_latestFrame; // implicitly shared, no pixel copy
 	}
-	QMutexLocker locker(&m_frameMutex);
-	if (!m_frameReady || m_latestFrame.isNull())
+	if (m_grabFrame.isNull())
 		return GrabResultFrameNotReady;
-	m_grabFrame = m_latestFrame;
+
 	for (GrabbedScreen &screen : _screensWithWidgets) {
-		if (screen.screenInfo.rect.width() > 0 && screen.screenInfo.rect.height() > 0) {
-			const double scale = static_cast<double>(m_grabFrame.width()) / screen.screenInfo.rect.width();
-			if (!qFuzzyCompare(scale, screen.scale))
-				qInfo() << Q_FUNC_INFO << "widget-space screen" << screen.screenInfo.rect
-					<< "capture scale" << scale << "frame" << m_grabFrame.size();
-			screen.scale = scale;
-		}
+		const int screenWidth = screen.screenInfo.rect.width();
+		screen.scale = screenWidth > 0 ? double(m_grabFrame.width()) / screenWidth : 1.0;
 		screen.imgData = m_grabFrame.constBits();
-		screen.imgDataSize = static_cast<size_t>(m_grabFrame.sizeInBytes());
+		screen.imgDataSize = size_t(m_grabFrame.sizeInBytes());
 		screen.imageWidth = m_grabFrame.width();
 		screen.imageHeight = m_grabFrame.height();
 		screen.bytesPerRow = m_grabFrame.bytesPerLine();

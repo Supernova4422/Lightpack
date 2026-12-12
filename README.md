@@ -128,6 +128,7 @@ You will need the following packages, usually all of them are in distro's reposi
 * if you are using gnome you'll need `gnome-shell-extension-appindicator` for a working tray icon
 * not required, but the update checker uses SSL sockets: `openssl`
 * for sound visualizer: `libpulse-dev`, `libfftw3-dev` (edit `build-vars.prf(.default)` and comment out `PULSEAUDIO_SUPPORT` to disable the feature)
+* for the Wayland grabber: `libgstreamer1.0-dev`, `libgstreamer-plugins-base1.0-dev` (the grabber is skipped if they are missing, see [Wayland](#wayland))
 
 _(this is a Debian based example, see Software/dist_linux/*/Dockerfile for your particular package backend if available)_
 
@@ -137,6 +138,12 @@ _(this is a Debian based example, see Software/dist_linux/*/Dockerfile for your 
 3. Run `qmake6 -r` (or `qmake -r`)
 4. Run `make`
 5. Resulting binary will be in `<repo>/Software/bin`
+
+#### Wayland:
+On Wayland, Prismatik captures the screen through the xdg-desktop-portal ScreenCast API (you will be asked which screen to share) and reads the PipeWire stream with GStreamer.
+* Runtime requirements: `xdg-desktop-portal` with your desktop's backend, and the GStreamer PipeWire plugin (`gstreamer1.0-pipewire`, `pipewire-gstreamer` or `gst-plugin-pipewire` depending on the distro). Check with `gst-inspect-1.0 pipewiresrc`.
+* Fedora Atomic (Silverblue, Bazzite, ...): build inside a `toolbox` with the Fedora equivalents of the packages above plus `gstreamer1-devel gstreamer1-plugins-base-devel pipewire-gstreamer`. `Software/scripts/linux/run-in-toolbox.sh` launches the result from the host.
+* Limitation: only the primary screen is captured.
 
 #### Building a Package:
 If you target your current system / package backend:
