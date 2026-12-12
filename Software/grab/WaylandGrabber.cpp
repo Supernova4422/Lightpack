@@ -144,6 +144,7 @@ bool WaylandGrabber::startScreenCast()
 
 	const QVariant streamsValue = started.results.value(QStringLiteral("streams"));
 	const QDBusArgument &streams = streamsValue.value<QDBusArgument>();
+	QSize streamSize;
 	streams.beginArray();
 	if (!streams.atEnd()) {
 		streams.beginStructure();
@@ -151,6 +152,17 @@ bool WaylandGrabber::startScreenCast()
 		QVariantMap properties;
 		streams >> properties;
 		streams.endStructure();
+		// Optional stream property "size" (ii): source size in physical pixels.
+		const QVariant sizeValue = properties.value(QStringLiteral("size"));
+		if (sizeValue.canConvert<QDBusArgument>()) {
+			const QDBusArgument sizeArg = sizeValue.value<QDBusArgument>();
+			int width = 0;
+			int height = 0;
+			sizeArg.beginStructure();
+			sizeArg >> width >> height;
+			sizeArg.endStructure();
+			streamSize = QSize(width, height);
+		}
 	}
 	streams.endArray();
 	if (m_nodeId == 0)
@@ -167,16 +179,37 @@ bool WaylandGrabber::startScreenCast()
 	QScreen *screen = QGuiApplication::primaryScreen();
 	if (!screen)
 		return false;
-	m_frameWidth = screen->geometry().width() * screen->devicePixelRatio();
-	m_frameHeight = screen->geometry().height() * screen->devicePixelRatio();
+	// Source size: prefer what the portal reports, else the screen's physical size.
+	QSize sourceSize = streamSize;
+	if (!sourceSize.isValid() || sourceSize.isEmpty()) {
+		const qreal dpr = screen->devicePixelRatio();
+		sourceSize = QSize(qRound(screen->geometry().width() * dpr), qRound(screen->geometry().height() * dpr));
+	}
+	if (sourceSize.isEmpty())
+		sourceSize = QSize(16, 9);
 
+	// Target size: fixed width, height from the source aspect ratio (even, >= 2).
+	// Both dimensions are pinned explicitly: PipeWire offers a size *range*, and
+	// letting videoscale fixate the height from a width-only constraint fails
+	// ("integer overflow", yielding 960x1 frames).
+	m_frameWidth = kCaptureWidth;
+	m_frameHeight = qMax(2, qRound(static_cast<double>(kCaptureWidth) * sourceSize.height() / sourceSize.width() / 2.0) * 2);
+	qInfo() << Q_FUNC_INFO << "source size" << sourceSize << (streamSize.isValid() ? "(portal)" : "(screen)")
+		<< "capture size" << m_frameWidth << "x" << m_frameHeight << "@" << kCaptureFps << "fps";
+
+	// LED colors are averages over large screen regions, so full-resolution
+	// frames (e.g. 4K) are wasted work: downscale and limit the framerate in
+	// GStreamer before frames reach Prismatik. GrabberBase derives the capture
+	// scale from the delivered frame width. bilinear2 (multi-tap)
+	// averages every source pixel when shrinking, avoiding aliasing flicker.
 	GError *error = nullptr;
 	const QString pipelineDescription = QStringLiteral(
 		"pipewiresrc fd=%1 path=%2 keepalive-time=100 min-buffers=2 ! "
-		"videorate drop-only=true ! video/x-raw,framerate=60/1 ! "
-		"videoscale ! videoconvert ! video/x-raw,format=BGRx ! "
+		"videorate drop-only=true ! video/x-raw,framerate=%3/1 ! "
+		"videoscale method=bilinear2 ! video/x-raw,width=%4,height=%5,pixel-aspect-ratio=1/1 ! "
+		"videoconvert ! video/x-raw,format=BGRx ! "
 		"appsink name=prismatik_sink emit-signals=true sync=false max-buffers=2 drop=true")
-		.arg(remote.fileDescriptor()).arg(m_nodeId);
+		.arg(remote.fileDescriptor()).arg(m_nodeId).arg(kCaptureFps).arg(m_frameWidth).arg(m_frameHeight);
 	m_pipeline = gst_parse_launch(pipelineDescription.toUtf8().constData(), &error);
 	if (!m_pipeline) {
 		qWarning() << Q_FUNC_INFO << "failed to create GStreamer pipeline:" << (error ? error->message : "unknown error");

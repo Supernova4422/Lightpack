@@ -36,6 +36,11 @@ protected:
 	QList<ScreenInfo> *screensWithWidgets(QList<ScreenInfo> *result, const QList<GrabWidget *> &grabWidgets) override;
 
 private:
+	// Frames are downscaled to this width (aspect ratio preserved) and
+	// rate-limited in the GStreamer pipeline to keep CPU/memory load low.
+	static constexpr int kCaptureWidth = 960;
+	static constexpr int kCaptureFps = 30;
+
 	static QRect widgetSpaceGeometry(const QScreen *screen);
 	bool startScreenCast();
 	void stopScreenCast();
