@@ -463,15 +463,15 @@ bool WaylandGrabber::startPipeline(quint32 nodeId, const QSize &streamSize)
 	const QSize source = m_screen ? widgetSpaceGeometry(m_screen).size() : streamSize;
 	const QSize captureSize = captureSizeFor(source, kCaptureMaxDimension);
 
-	// Cap framerate directly on pipewiresrc so the compositor throttles capture
-	// at the source (instead of exporting e.g. 4K@144Hz only to drop frames
-	// downstream), with an uncapped fallback for streams advertising max-framerate=0/1.
+	// Pin max-framerate to kCaptureFps (not a [1/1,N/1] range, which GStreamer
+	// fixates to its lower bound 1/1 = 1 fps!), with an uncapped fallback for
+	// streams advertising max-framerate=0/1 or displays below kCaptureFps.
 	// keepalive-time and videorate are omitted because grabScreens() reuses the last frame.
 	// bilinear2 (multi-tap) averages all source pixels when shrinking, avoiding aliasing flicker;
 	// add-borders=false prevents black bars on rounded aspect ratios or rotations.
 	const QString description = QStringLiteral(
 		"pipewiresrc name=src fd=%1 path=%2 min-buffers=4 ! "
-		"capsfilter caps=\"video/x-raw,max-framerate=[1/1,%3/1];video/x-raw\" ! "
+		"capsfilter caps=\"video/x-raw,max-framerate=%3/1;video/x-raw\" ! "
 		"videoscale method=bilinear2 add-borders=false ! "
 		"capsfilter name=scale_caps caps=\"video/x-raw,width=%4,height=%5,pixel-aspect-ratio=1/1\" ! "
 		"videoconvert ! video/x-raw,format=BGRx ! "

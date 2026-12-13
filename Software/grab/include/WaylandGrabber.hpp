@@ -51,7 +51,7 @@ private:
 	// LED colors are averages over large regions, so frames are downscaled so the
 	// longest edge is at most this size (aspect ratio preserved) and rate-limited in GStreamer.
 	static constexpr int kCaptureMaxDimension = 960;
-	static constexpr int kCaptureFps = 30;
+	static constexpr int kCaptureFps = 24;
 
 	void startScreenCast();
 	void stopScreenCast();
