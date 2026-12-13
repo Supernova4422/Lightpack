@@ -4,13 +4,13 @@ unix:!macx {
     SUPPORTED_GRABBERS += X11_GRAB_SUPPORT
 
     # Wayland: xdg-desktop-portal ScreenCast (D-Bus) + PipeWire via GStreamer
-    packagesExist(gstreamer-1.0 gstreamer-app-1.0) {
+    qtHaveModule(dbus):packagesExist(gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0) {
         SUPPORTED_GRABBERS += WAYLAND_GRAB_SUPPORT
         QT += dbus
         CONFIG += link_pkgconfig
-        PKGCONFIG += gstreamer-1.0 gstreamer-app-1.0
+        PKGCONFIG += gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0
     } else {
-        message("GStreamer not found, building without the Wayland grabber")
+        message("QtDBus or GStreamer not found, building without the Wayland grabber")
     }
 }
 

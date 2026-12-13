@@ -306,6 +306,36 @@ static const QString DDupl = QStringLiteral("DDupl");
 } /*Value*/
 } /*Profile*/
 
+namespace
+{
+#ifdef WAYLAND_GRAB_SUPPORT
+bool isWaylandSession()
+{
+	return (qGuiApp && QGuiApplication::platformName().startsWith(QLatin1String("wayland")))
+		|| qEnvironmentVariable("XDG_SESSION_TYPE").compare(QLatin1String("wayland"), Qt::CaseInsensitive) == 0
+		|| !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY");
+}
+#endif
+
+Grab::GrabberType defaultGrabberType()
+{
+#ifdef WAYLAND_GRAB_SUPPORT
+	if (isWaylandSession())
+		return Grab::GrabberTypeWayland;
+#endif
+	return Profile::Grab::GrabberDefault;
+}
+
+const QString &defaultGrabberString()
+{
+#ifdef WAYLAND_GRAB_SUPPORT
+	if (isWaylandSession())
+		return Profile::Value::GrabberType::Wayland;
+#endif
+	return Profile::Grab::GrabberDefaultString;
+}
+}
+
 QMutex Settings::m_mutex;
 QSettings * Settings::m_currentProfile;
 QSettings * Settings::m_mainConfig; // LightpackMain.conf contains last profile
@@ -645,35 +675,21 @@ void Settings::renameCurrentProfile(const QString & profileName)
 		return;
 	}
 
-	const QString currentProfilePath = m_currentProfile->fileName();
-	const QString profileNewPath = QStringLiteral("%1/%2.ini").arg(QFileInfo(currentProfilePath).absolutePath(), profileName);
+	// Copy current settings to new one
+	QString profilesDir = QFileInfo( m_currentProfile->fileName() ).absoluteDir().absolutePath();
+	QString profileNewPath = QStringLiteral("%1/%2.ini").arg(profilesDir, profileName);
 
-	if (currentProfilePath != profileNewPath)
+	if (m_currentProfile->fileName() != profileNewPath)
 	{
-		if (QFileInfo::exists(profileNewPath))
-		{
-			qWarning() << Q_FUNC_INFO << "profile already exists:" << profileNewPath;
-			return;
-		}
-
-		m_currentProfile->sync();
-		if (m_currentProfile->status() != QSettings::NoError)
-		{
-			qWarning() << Q_FUNC_INFO << "failed to write profile:" << currentProfilePath << m_currentProfile->status();
-			return;
-		}
+		QFile::rename(m_currentProfile->fileName(), profileNewPath);
 
 		delete m_currentProfile;
-		const bool renamed = QFile::rename(currentProfilePath, profileNewPath);
-		if (!renamed)
-			qWarning() << Q_FUNC_INFO << "failed to rename profile:" << currentProfilePath << "to" << profileNewPath;
 
-		m_currentProfile = new QSettings(renamed ? profileNewPath : currentProfilePath, QSettings::IniFormat);
+		// Update m_currentProfile point to new QSettings with configName
+		m_currentProfile = new QSettings(QStringLiteral("%1%2.ini").arg(getProfilesPath(), profileName), QSettings::IniFormat);
 		#if (QT_VERSION < QT_VERSION_CHECK(6, 0, 0))
 		m_currentProfile->setIniCodec("UTF-8");
 		#endif
-		if (!renamed)
-			return;
 
 		DEBUG_LOW_LEVEL << "Settings file renamed:" << m_currentProfile->fileName();
 
@@ -681,12 +697,7 @@ void Settings::renameCurrentProfile(const QString & profileName)
 	}
 
 	m_currentProfile->sync();
-	const bool profileWriteSucceeded = m_currentProfile->status() == QSettings::NoError;
-	if (!profileWriteSucceeded)
-		qWarning() << Q_FUNC_INFO << "failed to write profile:" << m_currentProfile->fileName() << m_currentProfile->status();
-	locker.unlock();
-	if (profileWriteSucceeded)
-		emit m_this->currentProfileNameChanged(profileName);
+	emit m_this->currentProfileNameChanged(profileName);
 }
 
 void Settings::removeCurrentProfile()
@@ -1730,10 +1741,11 @@ Grab::GrabberType Settings::getGrabberType()
 		return Grab::GrabberTypeMacAVFoundation;
 #endif
 
-	qWarning() << Q_FUNC_INFO << Profile::Key::Grab::Grabber << "contains invalid value:" << strGrabber << ", reset it to default:" << Profile::Grab::GrabberDefaultString;
-	setGrabberType(Profile::Grab::GrabberDefault);
+	const Grab::GrabberType fallback = defaultGrabberType();
+	qWarning() << Q_FUNC_INFO << Profile::Key::Grab::Grabber << "contains invalid value:" << strGrabber << ", reset it to default:" << defaultGrabberString();
+	setGrabberType(fallback);
 
-	return Profile::Grab::GrabberDefault;
+	return fallback;
 }
 
 void Settings::setGrabberType(Grab::GrabberType grabberType)
@@ -1797,7 +1809,8 @@ void Settings::setGrabberType(Grab::GrabberType grabberType)
 
 	default:
 		qWarning() << Q_FUNC_INFO << "Switch on grabberType =" << grabberType << "failed. Reset to default value.";
-		strGrabber = Profile::Grab::GrabberDefaultString;
+		grabberType = defaultGrabberType();
+		strGrabber = defaultGrabberString();
 	}
 	setValue(Profile::Key::Grab::Grabber, strGrabber);
 	emit m_this->grabberTypeChanged(grabberType);
@@ -2294,7 +2307,7 @@ void Settings::initCurrentProfile(bool isResetDefault)
 	setNewOption(Profile::Key::CoordinateFormat,					Profile::Value::CoordinateFormat::Logical, isResetDefault);
 #endif
 	// [Grab]
-	setNewOption(Profile::Key::Grab::Grabber,						Profile::Grab::GrabberDefaultString, isResetDefault);
+	setNewOption(Profile::Key::Grab::Grabber,						defaultGrabberString(), isResetDefault);
 	setNewOption(Profile::Key::Grab::IsAvgColorsEnabled,			Profile::Grab::IsAvgColorsEnabledDefault, isResetDefault);
 	setNewOption(Profile::Key::Grab::OverBrighten,					Profile::Grab::OverBrightenDefault, isResetDefault);
 	setNewOption(Profile::Key::Grab::IsSendDataOnlyIfColorsChanges, Profile::Grab::IsSendDataOnlyIfColorsChangesDefault, isResetDefault);
@@ -2547,8 +2560,8 @@ void Settings::migrateSettings()
 		Settings::setGrabberType(Grab::GrabberTypeWinAPI);
 #endif
 
-#ifdef X11_GRAB_SUPPORT
-		Settings::setGrabberType(Grab::GrabberTypeX11);
+#if defined(X11_GRAB_SUPPORT) || defined(WAYLAND_GRAB_SUPPORT)
+		Settings::setGrabberType(defaultGrabberType());
 #endif
 
 #if defined(MAC_OS_AV_GRAB_SUPPORT)

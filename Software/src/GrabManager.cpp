@@ -218,12 +218,13 @@ void GrabManager::onGrabberTypeChanged(const Grab::GrabberType grabberType)
 
 	if (isStartNeeded) {
 #ifdef D3D10_GRAB_SUPPORT
-		if (Settings::isDx1011GrabberEnabled())
+		if (Settings::isDx1011GrabberEnabled() && m_d3d10Grabber != NULL)
 			m_d3d10Grabber->startGrabbing();
-		else
+		else if (m_grabber != NULL)
 			m_grabber->startGrabbing();
 #else
-		m_grabber->startGrabbing();
+		if (m_grabber != NULL)
+			m_grabber->startGrabbing();
 #endif
 	}
 
@@ -236,12 +237,14 @@ void GrabManager::onGrabberStateChangeRequested(bool isStartRequested) {
 	if (grabber != m_grabber) {
 		if (isStartRequested) {
 			if (m_isGrabbingStarted && Settings::isDx1011GrabberEnabled()) {
-				m_grabber->stopGrabbing();
+				if (m_grabber != NULL)
+					m_grabber->stopGrabbing();
 				grabber->startGrabbing();
 				grabber->setGrabInterval(Settings::getGrabSlowdown());
 			}
 		} else {
-			m_grabber->startGrabbing();
+			if (m_grabber != NULL)
+				m_grabber->startGrabbing();
 			grabber->stopGrabbing();
 		}
 	} else {
@@ -721,16 +724,24 @@ void GrabManager::reinitDx1011Grabber() {
 GrabberBase *GrabManager::queryGrabber(Grab::GrabberType grabberType)
 {
 	DEBUG_LOW_LEVEL << Q_FUNC_INFO << "grabberType:" << grabberType;
-	GrabberBase *result;
+	GrabberBase *result = NULL;
 
-	if (m_grabbers[grabberType] != NULL) {
-		result = m_grabbers[grabberType];
+	const int index = static_cast<int>(grabberType);
+	if (index >= 0 && index < m_grabbers.size() && m_grabbers[index] != NULL) {
+		result = m_grabbers[index];
 	} else {
-		qCritical() << Q_FUNC_INFO << "unsupported for the platform grabber type: " << grabberType << ", using QtGrabber";
-		result = m_grabbers[Grab::GrabberTypeQt];
+		for (int i = 0; i < m_grabbers.size(); ++i) {
+			if (m_grabbers[i] != NULL) {
+				result = m_grabbers[i];
+				break;
+			}
+		}
+		qCritical() << Q_FUNC_INFO << "unsupported for the platform grabber type:" << grabberType
+			<< (result ? "falling back to" : "no grabber available") << (result ? result->name() : "");
 	}
 
-	result->setGrabInterval(Settings::getGrabSlowdown());
+	if (result != NULL)
+		result->setGrabInterval(Settings::getGrabSlowdown());
 
 	return result;
 }

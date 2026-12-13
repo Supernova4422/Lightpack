@@ -1,84 +1,99 @@
 #!/bin/sh
 
 dirs=
-for dfile in `ls */Dockerfile`
-do
-	ddir=`dirname $dfile`
-	dirs="${dirs}|${ddir}"
+for dfile in */Dockerfile; do
+	[ -e "$dfile" ] || continue
+	ddir=$(dirname "$dfile")
+	dirs="${dirs:+${dirs}|}${ddir}"
 done
-dirs=`echo "$dirs" | cut -c 2-`
 
-usage="\n	Usage $0 ($dirs) os-image-name os-image-tag\n"
+usage="Usage: $0 ($dirs) [os-image-name] [os-image-tag]"
 
-[ -z $1 ] && echo -e "$usage" && exit 1
+if [ -z "${1:-}" ]; then
+	printf '\n\t%s\n\n' "$usage" >&2
+	exit 1
+fi
 
-pkgmgr=dpkg
-[ ! -z $1 ] && pkgmgr=$1
+pkgmgr=$1
+case "$pkgmgr" in
+	flatpak)
+		default_os=fedora
+		default_version=latest
+		;;
+	pacman)
+		default_os=archlinux
+		default_version=latest
+		;;
+	*)
+		default_os=ubuntu
+		default_version=24.04
+		;;
+esac
 
-os=ubuntu
-[ ! -z $2 ] && os=$2
-
-version=24.04
-[ ! -z $3 ] && version=$3
+os=${2:-$default_os}
+version=${3:-$default_version}
 
 container_runtime=${CONTAINER_RUNTIME:-}
 if [ -z "$container_runtime" ]; then
-	if command -v podman >/dev/null 2>&1; then
-		container_runtime=podman
-	elif command -v docker >/dev/null 2>&1; then
+	if command -v docker >/dev/null 2>&1; then
 		container_runtime=docker
+	elif command -v podman >/dev/null 2>&1; then
+		container_runtime=podman
 	else
-		echo "Error: neither podman nor docker was found"
+		printf 'Error: neither docker nor podman was found\n' >&2
 		exit 1
 	fi
 fi
 
+is_podman=0
+case "$("$container_runtime" --version 2>/dev/null)" in
+	*[Pp]odman*) is_podman=1 ;;
+esac
 
-dockerfile=./$pkgmgr/Dockerfile
+dockerfile="./$pkgmgr/Dockerfile"
+if [ ! -e "$dockerfile" ]; then
+	printf 'Error: %s not found\n\n\t%s\n\n' "$dockerfile" "$usage" >&2
+	exit 1
+fi
 
-[ ! -e  "$dockerfile" ] && echo -e "Error: $dockerfile not found\n$usage" && exit 1
-
-echo $pkgmgr $os $version
+printf '%s %s %s\n' "$pkgmgr" "$os" "$version"
 
 set -xe
-$container_runtime build \
-	--build-arg OS=$os \
-	--build-arg RELEASE=$version \
+"$container_runtime" build \
+	--build-arg "OS=$os" \
+	--build-arg "RELEASE=$version" \
 	-f "$dockerfile" \
 	-t "prismatik/$os:$version" "./$pkgmgr"
 
 indockerbuild=/tmp/build.sh
-
 cat << EOF > "$indockerbuild"
 #!/bin/sh
 set -xe
 
 cd /Lightpack/Software/dist_linux
-./build-natively.sh $pkgmgr
+./build-natively.sh "$pkgmgr"
 EOF
 chmod +x "$indockerbuild"
 
-container_run_options=
+set --
 if [ "$pkgmgr" = flatpak ]; then
-	container_run_options="--privileged --security-opt=label=disable"
+	set -- "$@" \
+		--privileged \
+		-e HOME=/tmp/home \
+		-e XDG_CONFIG_HOME=/tmp/config \
+		-e XDG_DATA_HOME=/tmp/data \
+		-e XDG_CACHE_HOME=/tmp/cache
 fi
 
-container_user_options="--user=$(id -u):$(id -g)"
-if [ "$container_runtime" = podman ]; then
-	container_user_options="--userns=keep-id $container_user_options"
+if [ "$is_podman" -eq 1 ]; then
+	set -- "$@" --security-opt=label=disable --userns=keep-id
 fi
 
-container_environment_options=
-if [ "$pkgmgr" = flatpak ]; then
-	container_environment_options="-e HOME=/tmp/home -e XDG_CONFIG_HOME=/tmp/config -e XDG_DATA_HOME=/tmp/data -e XDG_CACHE_HOME=/tmp/cache"
-fi
-
-$container_runtime run \
-	$container_run_options \
-	$container_environment_options \
+"$container_runtime" run \
+	"$@" \
 	-v "$(pwd)/../..:/Lightpack" \
 	-v "$indockerbuild:/build.sh" \
 	-v "/etc/localtime:/etc/localtime:ro" \
-	$container_user_options \
+	--user="$(id -u):$(id -g)" \
 	--rm \
 	--name "prismatik_builder_$pkgmgr" "prismatik/$os:$version"

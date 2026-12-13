@@ -222,11 +222,6 @@ void GrabberBase::grab()
 					std::floor(grabbedScreen->scale * preparedRect.bottom())
 				);
 
-			// Grabbers that know the exact frame dimensions (e.g. Wayland/PipeWire) can
-			// report them so the rect never reaches into row padding or past the frame.
-			if (grabbedScreen->imageWidth > 0 && grabbedScreen->imageHeight > 0)
-				preparedRect = preparedRect.intersected(QRect(0, 0, grabbedScreen->imageWidth, grabbedScreen->imageHeight));
-
 			const int bytesPerPixel = 4;
 			const size_t effectivePitch = grabbedScreen->bytesPerRow > 0
 				? grabbedScreen->bytesPerRow

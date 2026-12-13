@@ -57,12 +57,15 @@ X11Grabber::X11Grabber(QObject *parent, GrabberContext * context)
 X11Grabber::~X11Grabber()
 {
     freeScreens();
-    XCloseDisplay(_display);
+    if (_display)
+        XCloseDisplay(_display);
 }
 
 QList<ScreenInfo> * X11Grabber::screensWithWidgets(QList<ScreenInfo> *result, const QList<GrabWidget *> &grabWidgets)
 {
     result->clear();
+    if (!_display)
+        return result;
 
     for (int i = 0; i < ScreenCount(_display); ++i) {
         XWindowAttributes xwa;
@@ -86,7 +89,8 @@ void X11Grabber::freeScreens()
 {
     for (int i = 0; i < _screensWithWidgets.size(); ++i) {
         X11GrabberData *d = reinterpret_cast<X11GrabberData *>(_screensWithWidgets[i].associatedData);
-        XShmDetach(_display, &d->shminfo);
+        if (_display)
+            XShmDetach(_display, &d->shminfo);
         XDestroyImage(d->image);
         shmdt (d->shminfo.shmaddr);
         delete d;
@@ -99,6 +103,8 @@ void X11Grabber::freeScreens()
 bool X11Grabber::reallocate(const QList<ScreenInfo> &screens)
 {
     freeScreens();
+    if (!_display)
+        return false;
 
     for (int i = 0; i < screens.size(); ++i) {
 
@@ -169,6 +175,9 @@ bool X11Grabber::reallocate(const QList<ScreenInfo> &screens)
 
 GrabResult X11Grabber::grabScreens()
 {
+    if (!_display)
+        return GrabResultError;
+
     for (int i = 0; i < _screensWithWidgets.size(); ++i) {
         XShmGetImage(_display,
                      RootWindow(_display, reinterpret_cast<intptr_t>(_screensWithWidgets[i].screenInfo.handle)),

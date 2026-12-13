@@ -135,8 +135,7 @@ void LightpackApplication::determineConfigDir(QString overrideDir)
 		if (!overrideDir.isEmpty())
 			appDirPath = overrideDir;
 
-		QDir dir;
-		if (dir.mkpath(appDirPath) == false)
+		if (!QDir().mkpath(appDirPath))
 		{
 			cerr << "Failed to create '" << appDirPath.toStdString() << "' for application generated stuff. Exit." << endl;
 			exit(LightpackApplication::AppDirectoryCreationFail_ErrorCode);

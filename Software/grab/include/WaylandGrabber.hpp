@@ -7,9 +7,10 @@
 #include <QDBusUnixFileDescriptor>
 #include <QImage>
 #include <QMutex>
-#include <QSize>
-
-class QScreen;
+#include <QPointer>
+#include <QScreen>
+#include <QTimer>
+#include <QVariant>
 
 typedef struct _GstElement GstElement;
 typedef struct _GstSample GstSample;
@@ -21,32 +22,52 @@ class WaylandGrabber : public GrabberBase
 	Q_OBJECT
 public:
 	WaylandGrabber(QObject *parent, GrabberContext *context);
-	~WaylandGrabber();
+	~WaylandGrabber() override;
 
 	DECLARE_GRABBER_NAME("WaylandGrabber")
 
-protected:
 	void startGrabbing() override;
 	void stopGrabbing() override;
+	bool isGrabbingStarted() const override;
+
+protected:
 	GrabResult grabScreens() override;
 	bool reallocate(const QList<ScreenInfo> &screens) override;
 	QList<ScreenInfo> *screensWithWidgets(QList<ScreenInfo> *result, const QList<GrabWidget *> &grabWidgets) override;
 
+private slots:
+	void onPortalResponse(uint code, const QVariantMap &results);
+	void onSessionClosed(const QVariantMap &details);
+
 private:
-	// LED colors are averages over large regions, so frames are downscaled to
-	// this width (aspect ratio preserved) and rate-limited inside GStreamer.
-	static constexpr int kCaptureWidth = 960;
+	enum class HandshakeStep {
+		Idle,
+		CreateSession,
+		SelectSources,
+		Start,
+		OpenPipeWireRemote
+	};
+
+	// LED colors are averages over large regions, so frames are downscaled so the
+	// longest edge is at most this size (aspect ratio preserved) and rate-limited in GStreamer.
+	static constexpr int kCaptureMaxDimension = 960;
 	static constexpr int kCaptureFps = 30;
 
-	static QRect widgetSpaceGeometry(const QScreen *screen);
-	bool startScreenCast();
+	void startScreenCast();
 	void stopScreenCast();
+	void callPortalAsync(HandshakeStep step, const QString &method, QVariantList args, QVariantMap options = {});
+	void cancelPendingRequest(bool closeRemote);
+	bool startPipeline(quint32 nodeId, const QSize &streamSize);
 	void storeFrame(GstSample *sample);
 
+	HandshakeStep m_step = HandshakeStep::Idle;
+	quint64 m_generation = 0;
+	QString m_pendingRequestPath;
+	QTimer m_portalTimeout;
 	QString m_sessionPath;
+	QPointer<QScreen> m_screen;
 	QDBusUnixFileDescriptor m_pipewireFd;
 	GstElement *m_pipeline = nullptr;
-	QSize m_captureSize; // fixed while the pipeline exists
 
 	QMutex m_frameMutex;
 	QImage m_latestFrame; // written by the GStreamer thread, guarded by m_frameMutex

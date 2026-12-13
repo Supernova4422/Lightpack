@@ -1,5 +1,4 @@
 #include "LedDeviceSerialTest.hpp"
-#include "TestListHelpers.hpp"
 
 #include <QCoreApplication>
 #include <QMetaObject>
@@ -265,7 +264,7 @@ void LedDeviceSerialTest::testSerialErrorClosesPortAndDeduplicates()
 	const std::shared_ptr<FakePortStats> stats1 = dev.portStatsAt(0);
 	QVERIFY(port1 != nullptr);
 
-	const QList<QRgb> colors44 = makeFilledList<QRgb>(44, qRgb(10, 20, 30));
+	const QList<QRgb> colors44(44, qRgb(10, 20, 30));
 	dev.setColors(colors44);
 	QCOMPARE(ackSpy.count(), 1);
 	QCOMPARE(ackSpy.at(0).at(0).toBool(), true);
@@ -325,7 +324,7 @@ void LedDeviceSerialTest::testWriteStallWatchdogWithContinuousFrames()
 	const std::shared_ptr<FakePortStats> stats = dev.portStatsAt(0);
 	QVERIFY(stats != nullptr);
 
-	const QList<QRgb> colors44 = makeFilledList<QRgb>(44, qRgb(100, 150, 200));
+	const QList<QRgb> colors44(44, qRgb(100, 150, 200));
 	dev.setColors(colors44);
 	QCOMPARE(ackSpy.count(), 1);
 	QCOMPARE(ackSpy.at(0).at(0).toBool(), true);
@@ -371,7 +370,7 @@ void LedDeviceSerialTest::testWriteStallWatchdogWithoutFurtherFrames()
 	const std::shared_ptr<FakePortStats> stats = dev.portStatsAt(0);
 	QVERIFY(stats != nullptr);
 
-	const QList<QRgb> colors44 = makeFilledList<QRgb>(44, qRgb(20, 40, 60));
+	const QList<QRgb> colors44(44, qRgb(20, 40, 60));
 	dev.setColors(colors44);
 	QCOMPARE(stats->pendingBytes.load(), qint64(138));
 
@@ -395,8 +394,8 @@ void LedDeviceSerialTest::testBytesWrittenProgressPreventsSpuriousWatchdog()
 	QVERIFY(port != nullptr);
 	QVERIFY(stats != nullptr);
 
-	const QList<QRgb> frame1 = makeFilledList<QRgb>(44, qRgb(10, 20, 30));
-	const QList<QRgb> frame2 = makeFilledList<QRgb>(44, qRgb(40, 50, 60));
+	const QList<QRgb> frame1(44, qRgb(10, 20, 30));
+	const QList<QRgb> frame2(44, qRgb(40, 50, 60));
 	dev.setColors(frame1);
 	QCOMPARE(stats->packetCount(), 1);
 	QCOMPARE(stats->pendingBytes.load(), qint64(138));
@@ -439,7 +438,7 @@ void LedDeviceSerialTest::testArdulightFramingAndStallWatchdog()
 	const std::shared_ptr<FakePortStats> stats = dev.portStatsAt(0);
 	QVERIFY(stats != nullptr);
 
-	const QList<QRgb> colors3 = makeFilledList<QRgb>(3, qRgb(255, 255, 255));
+	const QList<QRgb> colors3(3, qRgb(255, 255, 255));
 	dev.setColors(colors3);
 	QCOMPARE(stats->packetCount(), 1);
 
@@ -480,8 +479,8 @@ void LedDeviceSerialTest::testEndToEndManagerRecoveryAfterSerialStall()
 	QVERIFY(stats1 != nullptr);
 	QCOMPARE(stats1->pendingBytes.load(), qint64(0));
 
-	const QList<QRgb> frame1 = makeFilledList<QRgb>(44, qRgb(10, 20, 30));
-	const QList<QRgb> frame2 = makeFilledList<QRgb>(44, qRgb(90, 120, 150));
+	const QList<QRgb> frame1(44, qRgb(10, 20, 30));
+	const QList<QRgb> frame2(44, qRgb(90, 120, 150));
 	mgr.setColors(frame1);
 	QTRY_COMPARE_WITH_TIMEOUT(stats1->packetCount(), 1, 1000);
 	QTRY_VERIFY_WITH_TIMEOUT(ioSpy.count() >= 1, 1000);

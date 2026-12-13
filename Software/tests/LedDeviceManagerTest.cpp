@@ -1,5 +1,4 @@
 #include "LedDeviceManagerTest.hpp"
-#include "TestListHelpers.hpp"
 
 #include <QtTest>
 #include <QElapsedTimer>
@@ -1267,7 +1266,7 @@ void LedDeviceManagerTest::testDisabledLedsExcludedFromColorModifications()
 		TestableColorModDevice dev;
 		dev.updateLedEnabled({ true, false, true }, false);
 		const QList<QRgb> in = { qRgb(10, 20, 30), qRgb(200, 150, 100), qRgb(40, 50, 60) };
-		QList<StructRgb> out = makeFilledList<StructRgb>(3);
+		QList<StructRgb> out(3);
 		dev.runApplyColorModifications(in, out, true);
 
 		QVERIFY(out[0].r > 0 && out[0].g > 0 && out[0].b > 0);
@@ -1291,7 +1290,7 @@ void LedDeviceManagerTest::testDisabledLedsExcludedFromColorModifications()
 		const WBAdjustment wb{ 1.5, 1.5, 1.5 };
 		twoDev.updateWBAdjustments({ wb, wb }, false);
 		twoDev.updateLedEnabled({ true, true }, false);
-		QList<StructRgb> twoOut = makeFilledList<StructRgb>(2);
+		QList<StructRgb> twoOut(2);
 		twoDev.runApplyColorModifications({ qRgb(200, 100, 50), qRgb(50, 100, 200) }, twoOut, false);
 
 		TestableColorModDevice dev;
@@ -1307,7 +1306,7 @@ void LedDeviceManagerTest::testDisabledLedsExcludedFromColorModifications()
 		dev.updateLedEnabled({ true, false, true }, false);
 
 		const QList<QRgb> in = { qRgb(200, 100, 50), qRgb(255, 255, 255), qRgb(50, 100, 200) };
-		QList<StructRgb> out = makeFilledList<StructRgb>(3);
+		QList<StructRgb> out(3);
 		dev.runApplyColorModifications(in, out, false);
 
 		QVERIFY(out[0].r > 0);
@@ -1400,7 +1399,7 @@ void LedDeviceManagerTest::testDisabledLedsSkippedInDithering()
 	TestableColorModDevice refDev;
 	refDev.setDitheringEnabled(true, false);
 	refDev.updateLedEnabled({ true, true }, false);
-	QList<StructRgb> refColors = makeFilledList<StructRgb>(2);
+	QList<StructRgb> refColors(2);
 	refColors[0].r = refColors[0].g = refColors[0].b = 100;
 	refColors[1].r = refColors[1].g = refColors[1].b = 128;
 	refDev.runApplyDithering(refColors, 8);
@@ -1410,7 +1409,7 @@ void LedDeviceManagerTest::testDisabledLedsSkippedInDithering()
 	TestableColorModDevice dev;
 	dev.setDitheringEnabled(true, false);
 	dev.updateLedEnabled({ false, true, false, true, false }, false);
-	QList<StructRgb> colors = makeFilledList<StructRgb>(5);
+	QList<StructRgb> colors(5);
 	colors[0].r = colors[0].g = colors[0].b = 100;
 	colors[1].r = colors[1].g = colors[1].b = 100;
 	colors[2].r = colors[2].g = colors[2].b = 0;

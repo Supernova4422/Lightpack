@@ -141,9 +141,8 @@ _(this is a Debian based example, see Software/dist_linux/*/Dockerfile for your 
 
 #### Wayland:
 On Wayland, Prismatik captures the screen through the xdg-desktop-portal ScreenCast API (you will be asked which screen to share) and reads the PipeWire stream with GStreamer.
-* Runtime requirements: `xdg-desktop-portal` with your desktop's backend, and the GStreamer PipeWire plugin (`gstreamer1.0-pipewire`, `pipewire-gstreamer` or `gst-plugin-pipewire` depending on the distro). Check with `gst-inspect-1.0 pipewiresrc`.
+* Runtime requirements: `xdg-desktop-portal` with your desktop's backend, `gstreamer1.0-plugins-base` (for `videoscale`/`videoconvert`/`appsink`), the GStreamer PipeWire plugin (`gstreamer1.0-pipewire`, `pipewire-gstreamer` or `gst-plugin-pipewire` depending on the distro; check with `gst-inspect-1.0 pipewiresrc`), and `qt6-wayland` (for native Wayland on non-KDE desktops).
 * Fedora Atomic (Silverblue, Bazzite, ...): build inside a `toolbox` with the Fedora equivalents of the packages above plus `gstreamer1-devel gstreamer1-plugins-base-devel pipewire-gstreamer`. `Software/scripts/linux/run-in-toolbox.sh` launches the result from the host.
-* Limitation: only the primary screen is captured.
 
 #### Building a Package:
 If you target your current system / package backend:
@@ -152,13 +151,14 @@ If you target your current system / package backend:
 3. Run `./build-natively.sh <package-backend>`
 4. Resulting package should be in `<package-backend>/` folder
 
-You can also target a different distribution / backend combination via docker (this assumes docker is up and running on your system):
+You can also target a different distribution / backend combination via Docker or Podman (set `CONTAINER_RUNTIME` to override auto-detection):
 1. `cd Software/dist_linux`
 2. Run `./build-in-docker.sh` to list backends
 3. Run `./build-in-docker.sh <package-backend> <os-image-name> <os-image-tag>`:
     * `./build-in-docker.sh dpkg debian 12`
     * `./build-in-docker.sh dpkg ubuntu 24.04`
     * `./build-in-docker.sh pacman archlinux latest`
+    * `./build-in-docker.sh flatpak fedora latest`
 4. Resulting package should be in `<package-backend>/` folder
 
 _(`os-iamge-name`/`os-image-tag` should be available on hub.docker.com or existing on your system, they will be used as a base for the Prismatik builder image)_
